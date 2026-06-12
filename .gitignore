@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# Build & Deployment
+build/
+dist/
+*.exe
+*.zip
+他校展開用パッケージ/
+パッケージ/
+
+# Application generated files
+uploads/
+static/results/
+static/model_answer.png
+temp_bubbles.json
+
+# Debugging artifacts
+debug*.png
+debug*.txt
+
+# Local configurations or secrets
+.env
