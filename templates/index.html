@@ -93,7 +93,21 @@
                     </tbody>
                 </table>
 
-                <div class="actions" style="text-align: right; margin-top: 20px;">
+                <div class="actions" style="text-align: right; margin-top: 20px; display: flex; justify-content: flex-end; align-items: center; gap: 10px;">
+                    <div style="margin-right: auto; display: flex; align-items: center; gap: 8px;">
+                        <label for="point-per-question" style="font-weight: bold; color: #a0aec0;">1問あたりの配点:</label>
+                        <select id="point-per-question" style="padding: 6px; border-radius: 4px; background: #1a1a2e; color: #e2e8f0; border: 1px solid #4a5568;">
+                            <option value="pct">100点満点換算 (%)</option>
+                            <option value="1">1点</option>
+                            <option value="2">2点</option>
+                            <option value="3">3点</option>
+                            <option value="4">4点</option>
+                            <option value="5">5点</option>
+                            <option value="10">10点</option>
+                            <option value="20">20点</option>
+                        </select>
+                    </div>
+                    <button id="batch-print-btn" class="btn primary">一括レポート印刷</button>
                     <button id="download-csv-btn" class="btn secondary">CSVダウンロード</button>
                 </div>
             </div>

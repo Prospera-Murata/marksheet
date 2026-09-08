@@ -45,7 +45,7 @@ def align_images(img_scan, img_template):
     # 2. 特徴点抽出器（AKAZEアルゴリズム）の生成
     # AKAZEは、画像の中の「カド」や「文字の曲がり角」「特徴的な模様」を
     # 虫眼鏡のように見つけるための強力なアルゴリズムです。
-    akaze = cv2.AKAZE_create()
+    akaze = cv2.ORB_create()
     
     # それぞれの画像から Keypoints(特徴の場所) と Descriptors(その特徴を数値化した配列) を計算
     kp1, des1 = akaze.detectAndCompute(gray_scan, None)

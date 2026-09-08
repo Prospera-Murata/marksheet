@@ -142,7 +142,7 @@ def register_answer():
             LAYOUT_CONFIG, 
             {}, # まだ模範解答はないので空のMapを比較用として渡す
             threshold_mode="fixed", 
-            fixed_threshold=60
+            fixed_threshold=0.40
         )
         
         if not results:

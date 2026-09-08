@@ -54,46 +54,53 @@ def load_images_from_path(path):
 
 def detect_marks(img, bubbles, threshold=150):
     """
-    画像と、すべての判定枠(800個近くの四角形座標が入ったリスト)を受け取り、
-    それぞれの枠の中の「黒さ（色の濃さ）」を数値化して Dictionary(Javaの Map<Integer, Double>) にして返します。
+    【改修版】 ピクセルカウント方式 (Fill Ratio) によるマーク検出
+    画像とすべての判定枠を受け取り、それぞれの枠内の「黒いピクセルの割合（0.0〜1.0）」を計算します。
     
-    数値は0(真っ黒)〜255(真っ白)なので、数値が小さいほど黒く塗られていると判断できます。
+    数値が大きい（1.0に近い）ほど、黒く塗りつぶされている（マークされている）と判断できます。
     """
-    # 色情報は不要なのでグレースケール（白黒）に変換して処理を軽くする
+    # グレースケールに変換
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    
+    # 画像全体に対して大津の二値化を行い、最適な基準となるしきい値（グローバルしきい値）を計算する
+    # これにより、完全に白紙のマーク枠がノイズで誤検知されるのを防ぎます
+    global_thresh_val, _ = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+    
     detected_vals = {}
     
-    # enumerate() は Javaの for(int i=0; i<list.size(); i++) と同じようにインデックスiを取得します
     for i, (x, y, w, h) in enumerate(bubbles):
-        # ROI (Region of Interest: 興味のある領域) を抽出
-        # 枠のギリギリまで見てしまうと、印刷線やズレを拾ってしまうため、
-        # 枠の中心35%（上下左右を少し削った内側のエリア）だけを切り取って判定します。
-        margin_x = int(w * 0.35) 
-        margin_y = int(h * 0.35)
+        # 枠の中心20%だけを切り取る（以前の35%より枠を広げ、鉛筆の塗りを広く捉える）
+        margin_x = int(w * 0.20) 
+        margin_y = int(h * 0.20)
         
-        # もしマージンを取りすぎて幅より大きくなる場合はマージンを0にする安全装置
         if margin_x * 2 >= w: margin_x = 0
         if margin_y * 2 >= h: margin_y = 0
         
-        # 二次元配列のスライス（Python特有の文法）。 
-        # Javaでいうと roi = extractSubArray(gray, y_start, y_end, x_start, x_end) のようなイメージ
         roi = gray[y+margin_y : y+h-margin_y, x+margin_x : x+w-margin_x]
         
         if roi.size == 0: 
-            detected_vals[i] = 255 # ROIが取得できなかったら真っ白(255)として扱う
+            detected_vals[i] = 0.0 # エラー時は塗りつぶし0%とする
             continue
         
-        # 切り取った領域にある全ピクセルの平均値(Mean)を計算する。
-        val = np.mean(roi)
-        detected_vals[i] = val
+        # グローバルしきい値を使って二値化
+        # THRESH_BINARY_INV により、黒い部分（マーク）が白(255)、白い部分（背景）が黒(0)になります
+        _, thresh = cv2.threshold(roi, global_thresh_val, 255, cv2.THRESH_BINARY_INV)
+        
+        # 領域内のマークされたピクセル数（白になっているピクセル数）をカウント
+        black_pixels = cv2.countNonZero(thresh)
+        total_pixels = roi.shape[0] * roi.shape[1]
+        
+        # 塗りつぶし面積の割合 (Fill Ratio) を計算 (0.0 = 全く塗られていない 〜 1.0 = 完全に真っ黒)
+        fill_ratio = black_pixels / total_pixels if total_pixels > 0 else 0.0
+        detected_vals[i] = fill_ratio
             
     return detected_vals
 
-def decode_structure(detected_vals, layout_config, threshold_mode="fixed", fixed_threshold=45):
+def decode_structure(detected_vals, layout_config, threshold_mode="fixed", fixed_threshold=0.40):
     """
-    detect_marks で得られた「全枠の黒さデータ(Map<Integer, Double>)」を、
-    Master.pdfのレイアウト定義と照らし合わせて、「どの問題で何番が塗られたか」の
-    意味のあるデータ(JSON構造)に変換（デコード）します。
+    detect_marks で得られた「全枠の塗りつぶし率データ」を元に、
+    「どの問題で何番が塗られたか」の意味のあるデータ(JSON構造)にデコードします。
+    ※ 塗りつぶし率は数値が大きいほど「塗られている」ことを意味します。
     """
     result = {
         "student_id": "",
@@ -101,7 +108,6 @@ def decode_structure(detected_vals, layout_config, threshold_mode="fixed", fixed
         "answers": {}
     }
     
-    # JSONの "sections" 配列をループ
     for section in layout_config["sections"]:
         sType = section["type"]
         
@@ -109,24 +115,21 @@ def decode_structure(detected_vals, layout_config, threshold_mode="fixed", fixed
         if sType == "student_id":
             sid = ""
             for col_indices in section["indices"]:
-                # candidates: その列（0〜9）の中で、黒さを比較するための候補リスト。
-                # ArrayList<Tuple2<Double, String>> のようなリスト
                 candidates = []
                 for row_val, idx in enumerate(col_indices):
                     if idx in detected_vals:
-                         v = detected_vals[idx] # そのマスの黒さを取得
+                         v = detected_vals[idx]
                          candidates.append((v, str(row_val)))
                 
                 if candidates:
-                    # ラムダ式を使い、黒さの値（配列の0番目 = v）が小さい順（黒い順）にソートする
-                    # Javaの Collections.sort(candidates, (a,b) -> Double.compare(a.val, b.val)); 相当
-                    candidates.sort(key=lambda x: x[0])
+                    # 塗りつぶし率が高い（大きい）順にソートする (reverse=True)
+                    candidates.sort(key=lambda x: x[0], reverse=True)
                     
-                    # 一番黒いマーク（先頭の要素）を取り出す
+                    # 最も塗りつぶされているマークを取り出す
                     best_val, best_digit = candidates[0]
                     
-                    # その一番黒いマークが、合格基準（しきい値）より黒ければ採用。
-                    if best_val < fixed_threshold:
+                    # 合格基準（0.40 = 40%以上）を満たしていれば採用
+                    if best_val >= fixed_threshold:
                         sid += best_digit
                     else:
                         sid += "?" # 薄すぎる場合は読み取り失敗として ? を入れる
@@ -140,7 +143,6 @@ def decode_structure(detected_vals, layout_config, threshold_mode="fixed", fixed
             candidates = []
             
             pat_indices = section["indices"]
-            # 2次元配列のようになっていた場合、1次元に平坦化する
             if pat_indices and isinstance(pat_indices[0], list):
                  pat_indices = pat_indices[0]
                  
@@ -150,9 +152,11 @@ def decode_structure(detected_vals, layout_config, threshold_mode="fixed", fixed
                      candidates.append((val, patterns[i] if i < len(patterns) else "?"))
             
             if candidates:
-                candidates.sort(key=lambda x: x[0])
+                candidates.sort(key=lambda x: x[0], reverse=True)
                 best_val, best_pat = candidates[0]
-                if best_val < 80: # パターン枠は大きいため基準を少し甘く(80)している
+                
+                # パターン枠は基準を少し甘く(0.30=30%以上)している
+                if best_val >= 0.30: 
                     result["pattern"] = best_pat
                 else:
                     result["pattern"] = "Default"
@@ -161,10 +165,9 @@ def decode_structure(detected_vals, layout_config, threshold_mode="fixed", fixed
             
         # ==================== 回答ブロック（本丸）の解析 ====================
         elif sType == "questions":
-            options = [str(i) for i in range(10)] # ["0", "1", ..., "9"] のリスト
-            final_thresh = fixed_threshold # 基準の黒さしきい値(180等)をセット
+            options = [str(i) for i in range(10)]
+            final_thresh = fixed_threshold # 基準しきい値(デフォルト 0.40)をセット
             
-            # 各問題(q_num: 1番からスタート)と、その10個の選択肢のインデックス配列(opts)を取り出す
             for q_num, opts in enumerate(section["indices"], 1):
                 candidates = []
                 for i, idx in enumerate(opts):
@@ -174,26 +177,25 @@ def decode_structure(detected_vals, layout_config, threshold_mode="fixed", fixed
                 
                 q_key = str(q_num)
                 if candidates:
-                    # 黒い(数値が小さい)順にソートする
-                    candidates.sort(key=lambda x: x[0])
+                    # 塗りつぶし率が大きい順にソートする
+                    candidates.sort(key=lambda x: x[0], reverse=True)
                     
                     valid_answers = []
-                    # 一番黒いマークの数値を基準にする
+                    # 一番塗りつぶされているマークの割合を基準にする
                     best_val, _ = candidates[0]
                     
-                    # ループで全ての選択肢の黒さをチェックする
+                    # ループで全ての選択肢の塗りつぶし率をチェックする
                     for val, ans in candidates:
-                        # まず、規定のしきい値(180)より黒いことが絶対条件
-                        if val < final_thresh:
+                        # まず、規定のしきい値(0.40 = 40%)以上塗られていることが絶対条件
+                        # これにより、印字された濃い「8」や「9」(通常面積20%程度)は完全に無視されます！
+                        if val >= final_thresh:
                             # Differential Check (相対チェック):
                             # 消しゴムの「消し残し汚れ」で不正解になるのを防ぐため、
-                            # 2つ目以降のマークが「一番真っ黒なマークの黒さ」とほぼ同等（差が60以内）の時だけ、
+                            # 2つ目以降のマークが「一番真っ黒なマークの塗りつぶし率」とほぼ同等（差が15%以内）の時だけ、
                             # 『複数塗られた（マルチマーク）』として正式な回答リストに追加する。
-                            if (val - best_val) < 60:
+                            if (best_val - val) <= 0.15:
                                 valid_answers.append(ans)
                     
-                    # 採用された回答(1つ、またはマルチマークなら複数)を保存
-                    # これにより、後で模範解答と Set 比較した際に、複数マークは自動的に不正解(×)扱いになります
                     result["answers"][q_key] = valid_answers
                 else:
                     result["answers"][q_key] = []
@@ -265,7 +267,7 @@ def draw_feedback(img, decoded, layout_config, bubbles_flat, is_master=False, mo
                             
     return annotated
 
-def process_scan_file(file_path, master_img, bubbles_flat, layout_config, model_answers_map, threshold_mode="fixed", fixed_threshold=180):
+def process_scan_file(file_path, master_img, bubbles_flat, layout_config, model_answers_map, threshold_mode="fixed", fixed_threshold=0.40):
     """
     1つのアップロードファイル（PDFや画像）を総合的に受け取り、
     画像の読み込み → アライメント（位置合わせ） → 濃度判定 → 採点 → 結果画像の生成
@@ -311,6 +313,7 @@ def process_scan_file(file_path, master_img, bubbles_flat, layout_config, model_
                 
             correct_count = 0
             total_questions = 0
+            wrong_answers = []
             
             for q_num, student_ans_list in decoded["answers"].items():
                 q_key = str(q_num)
@@ -323,6 +326,13 @@ def process_scan_file(file_path, master_img, bubbles_flat, layout_config, model_
                     # 違う場合(例:["2", "4"] と ["2"])はFalse(不正解)になります。
                     if set(student_ans_list) == set(correct_ans):
                         correct_count += 1
+                    else:
+                        # 誤答の場合、詳細を記録する
+                        wrong_answers.append({
+                            "question": q_key,
+                            "student_ans": ",".join(student_ans_list) if student_ans_list else "未回答",
+                            "correct_ans": ",".join(correct_ans)
+                        })
             
             # 正答率(パーセント)の算出
             score_pct = (correct_count / total_questions * 100) if total_questions > 0 else 0
@@ -339,7 +349,8 @@ def process_scan_file(file_path, master_img, bubbles_flat, layout_config, model_
                 "Score": score_pct,
                 "Correct_Count": correct_count,
                 "Total_Questions": total_questions,
-                "Detected_Data": decoded, 
+                "Detected_Data": decoded,
+                "Wrong_Answers": wrong_answers,
                 "Aligned_Image": aligned_img,
                 "Annotated_Image": annotated_img
             })

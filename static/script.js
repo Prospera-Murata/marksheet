@@ -242,6 +242,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (data.results) {
                 currentResults = data.results;
                 renderResults(data.results);
+                setTimeout(() => alert(`採点が完了しました！\n処理枚数: 枚`), 100);
             } else {
                 alert('結果が返ってきませんでした');
             }
@@ -258,7 +259,6 @@ document.addEventListener('DOMContentLoaded', () => {
     downloadCsvBtn.addEventListener('click', () => {
         if (currentResults.length === 0) return;
 
-        // Simple CSV generation
         const header = ["Filename", "StudentID", "Pattern", "Score", "Correct", "Total"];
         const rows = currentResults.map(r => {
             const sid = r.Detected_Data && r.Detected_Data.student_id && r.Detected_Data.student_id !== '??????' ? r.Detected_Data.student_id : '-';
@@ -280,45 +280,370 @@ document.addEventListener('DOMContentLoaded', () => {
         document.body.removeChild(link);
     });
 
+    const pointSelect = document.getElementById('point-per-question');
+    if (pointSelect) {
+        pointSelect.addEventListener('change', () => {
+            if (currentResults && currentResults.length > 0) {
+                resultsBody.innerHTML = '';
+                renderResults(currentResults);
+            }
+        });
+    }
+
+    const batchPrintBtn = document.getElementById('batch-print-btn');
+    if (batchPrintBtn) {
+        batchPrintBtn.addEventListener('click', () => {
+            if (currentResults.length === 0) return;
+            
+            const pointMode = pointSelect ? pointSelect.value : 'pct';
+            
+            let allPagesHtml = currentResults.map(res => {
+                const studentId = res.Detected_Data && res.Detected_Data.student_id && res.Detected_Data.student_id !== '??????' ? res.Detected_Data.student_id : '-';
+                
+                let displayScore = 0;
+                let displayScoreText = "";
+                if (pointMode === 'pct') {
+                    displayScoreText = \\ <span style="font-size: 18px;">%</span>\;
+                } else {
+                    const pt = parseInt(pointMode);
+                    displayScore = res.Correct_Count * pt;
+                    displayScoreText = \\ <span style="font-size: 18px;">点</span>\;
+                }
+
+                const hasWrongAnswers = res.Wrong_Answers && res.Wrong_Answers.length > 0;
+                let wrongAnswersHtml = '';
+                
+                if (hasWrongAnswers) {
+                    const listItems = res.Wrong_Answers.map(wa => \
+                        <li><strong>問\</strong>: 正解は『<span style="color: #16a34a;">\</span>』ですが、あなたは『<span style="color: #dc2626;">\</span>』とマークしました。</li>
+                    \).join('');
+                    
+                    wrongAnswersHtml = \
+                        <div class="feedback-section">
+                            <h3>❌ 誤答に関するフィードバック</h3>
+                            <ul class="feedback-list">
+                                \
+                            </ul>
+                        </div>
+                    \;
+                } else {
+                    wrongAnswersHtml = \
+                        <div class="feedback-section">
+                            <h3>🎉 全問正解です！</h3>
+                            <p>素晴らしい結果です。この調子で頑張りましょう。</p>
+                        </div>
+                    \;
+                }
+                
+                const imgSrc = res.visual_feedback ? \<img src="\" class="print-img">\ : '<p>画像データなし</p>';
+                
+                return \
+                    <div class="page-break">
+                        <div class="report-container">
+                            <div class="header">
+                                <div>
+                                    <h1>採点結果レポート</h1>
+                                    <p style="margin: 5px 0 0 0; font-size: 18px;">学籍番号: <strong>\</strong></p>
+                                </div>
+                                <div class="score-box">
+                                    <p class="score-text">得点</p>
+                                    <p class="score-value">\</p>
+                                </div>
+                            </div>
+                            \
+                            <div class="img-container">
+                                \
+                            </div>
+                        </div>
+                    </div>
+                \;
+            }).join('');
+
+            const win = window.open();
+            if (win) {
+                win.document.open();
+                win.document.write(\
+                    <!DOCTYPE html>
+                    <html lang="ja">
+                    <head>
+                        <meta charset="UTF-8">
+                        <title>一括印刷レポート</title>
+                        <style>
+                            body { font-family: 'Noto Sans JP', sans-serif; color: #333; margin: 0; padding: 0; line-height: 1.6; }
+                            .report-container { max-width: 800px; margin: 0 auto; padding: 20px; box-sizing: border-box; }
+                            .header { border-bottom: 2px solid #2563eb; padding-bottom: 10px; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: flex-end; }
+                            .header h1 { margin: 0; font-size: 24px; color: #1e3a8a; }
+                            .score-box { text-align: right; }
+                            .score-text { font-size: 16px; color: #64748b; margin: 0; }
+                            .score-value { font-size: 32px; font-weight: bold; color: #0f172a; margin: 0; }
+                            .feedback-section { background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 20px; margin-bottom: 30px; }
+                            .feedback-section h3 { margin-top: 0; color: #334155; border-bottom: 1px solid #cbd5e1; padding-bottom: 10px; }
+                            .feedback-list { margin: 0; padding-left: 20px; }
+                            .feedback-list li { margin-bottom: 8px; }
+                            .img-container { text-align: center; }
+                            .print-img { max-width: 100%; height: auto; max-height: 800px; border: 1px solid #ccc; }
+                            .page-break { page-break-after: always; margin-bottom: 50px; }
+                            .page-break:last-child { page-break-after: avoid; }
+                            @media print {
+                                body { -webkit-print-color-adjust: exact; }
+                                .print-img { max-height: 900px; page-break-inside: avoid; }
+                                .page-break { margin-bottom: 0; }
+                            }
+                        </style>
+                    </head>
+                    <body>
+                        \
+                        <script>
+                            window.onload = function() {
+                                setTimeout(function() { window.print(); }, 1500);
+                            };
+                        </script>
+                    </body>
+                    </html>
+                \);
+                win.document.close();
+            } else {
+                alert("ポップアップがブロックされました。ブラウザの設定を確認してください。");
+            }
+        });
+    }
+
     function renderResults(results) {
         resultsArea.classList.remove('hidden');
         countDisplay.textContent = results.length;
 
-        const totalScore = results.reduce((sum, r) => sum + r.Score, 0);
-        const avg = results.length ? (totalScore / results.length).toFixed(1) : 0;
-        scoreDisplay.textContent = `${avg}%`;
+        const pointMode = pointSelect ? pointSelect.value : 'pct';
+        let totalScoreSum = 0;
 
         results.forEach(res => {
             const tr = document.createElement('tr');
 
+            let displayScore = 0;
+            let displayScoreText = "";
+            let isPct = false;
+
+            if (pointMode === 'pct') {
+                displayScore = res.Score;
+                displayScoreText = \\%\;
+                totalScoreSum += res.Score;
+                isPct = true;
+            } else {
+                const pt = parseInt(pointMode);
+                displayScore = res.Correct_Count * pt;
+                displayScoreText = \\点\;
+                totalScoreSum += displayScore;
+            }
+
             let scoreClass = 'score-mid';
-            if (res.Score >= 80) scoreClass = 'score-high';
-            if (res.Score < 50) scoreClass = 'score-low';
+            if (isPct) {
+                if (displayScore >= 80) scoreClass = 'score-high';
+                if (displayScore < 50) scoreClass = 'score-low';
+            } else {
+                const maxScore = res.Total_Questions * parseInt(pointMode);
+                if (displayScore >= maxScore * 0.8) scoreClass = 'score-high';
+                if (displayScore < maxScore * 0.5) scoreClass = 'score-low';
+            }
 
             const studentId = res.Detected_Data && res.Detected_Data.student_id && res.Detected_Data.student_id !== '??????' ? res.Detected_Data.student_id : '-';
+            const hasWrongAnswers = res.Wrong_Answers && res.Wrong_Answers.length > 0;
             
-            tr.innerHTML = `
-                <td>${res.Filename}</td>
-                <td><strong>${studentId}</strong></td>
-                <td>${res.Pattern || '-'}</td>
-                <td class="${scoreClass}"><strong>${res.Score.toFixed(1)}%</strong></td>
-                <td>${res.Correct_Count} / ${res.Total_Questions}</td>
+            tr.innerHTML = \
+                <td>\</td>
+                <td><strong>\</strong></td>
+                <td>\</td>
+                <td class="\"><strong>\</strong></td>
+                <td>\ / \</td>
                 <td>✅ 完了</td>
                 <td>
-                    <button class="btn secondary small view-details-btn">詳細</button>
+                    <button class="btn secondary small view-details-btn">画像確認</button>
+                    \
+                    <button class="btn primary small print-report-btn" style="margin-left:4px;">レポート印刷</button>
                 </td>
-            `;
+            \;
 
             const btn = tr.querySelector('.view-details-btn');
             btn.addEventListener('click', () => {
                 if (res.visual_feedback) {
-                    openImageInNewTab(`採点結果: ${studentId !== '-' ? studentId : res.Filename}`, res.visual_feedback);
+                    openImageInNewTab(\採点結果: \\, res.visual_feedback);
                 } else {
                     alert('画像データがありません');
                 }
             });
 
+            const printBtn = tr.querySelector('.print-report-btn');
+            if(printBtn) {
+                printBtn.addEventListener('click', () => {
+                    openPrintReport(res, studentId);
+                });
+            }
+
+            if (hasWrongAnswers) {
+                const toggleBtn = tr.querySelector('.toggle-wrong-btn');
+                toggleBtn.addEventListener('click', () => {
+                    openPrintWrongAnswers(res, studentId);
+                });
+            }
+
             resultsBody.appendChild(tr);
         });
+
+        const avg = results.length ? (totalScoreSum / results.length) : 0;
+        if (pointMode === 'pct') {
+            scoreDisplay.textContent = \\%\;
+        } else {
+            scoreDisplay.textContent = \\点\;
+        }
+    }
+
+    function openPrintWrongAnswers(res, studentId) {
+        if (!res.Wrong_Answers || res.Wrong_Answers.length === 0) {
+            alert("この解答には誤答がありません。");
+            return;
+        }
+        let tableRows = res.Wrong_Answers.map(wa => \
+            <tr>
+                <td style="text-align:center;">問\</td>
+                <td style="color:#16a34a; font-weight:bold; text-align:center;">\</td>
+                <td style="color:#dc2626; font-weight:bold; text-align:center;">\</td>
+            </tr>
+        \).join('');
+        
+        const win = window.open();
+        if (win) {
+            win.document.open();
+            win.document.write(\
+                <!DOCTYPE html>
+                <html lang="ja">
+                <head>
+                    <meta charset="UTF-8">
+                    <title>誤答リスト - \</title>
+                    <style>
+                        body { font-family: 'Noto Sans JP', sans-serif; color: #333; margin: 0; padding: 20px; line-height: 1.6; }
+                        .report-container { max-width: 600px; margin: 0 auto; }
+                        h1 { font-size: 20px; color: #1e3a8a; border-bottom: 2px solid #2563eb; padding-bottom: 10px; }
+                        table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+                        th, td { border: 1px solid #cbd5e1; padding: 12px 8px; }
+                        th { background-color: #f1f5f9; color: #334155; }
+                        @media print {
+                            body { -webkit-print-color-adjust: exact; padding: 0; }
+                        }
+                    </style>
+                </head>
+                <body>
+                    <div class="report-container">
+                        <h1>誤答リスト (学籍番号: \)</h1>
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>問題番号</th>
+                                    <th>正答</th>
+                                    <th>あなたの回答</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                \
+                            </tbody>
+                        </table>
+                    </div>
+                    <script>
+                        window.onload = function() {
+                            setTimeout(function() { window.print(); }, 200);
+                        };
+                    </script>
+                </body>
+                </html>
+            \);
+            win.document.close();
+        } else {
+            alert("ポップアップがブロックされました。");
+        }
+    }
+
+    function openPrintReport(res, studentId) {
+        const hasWrongAnswers = res.Wrong_Answers && res.Wrong_Answers.length > 0;
+        let wrongAnswersHtml = '';
+        
+        if (hasWrongAnswers) {
+            const listItems = res.Wrong_Answers.map(wa => \
+                <li><strong>問\</strong>: 正解は『<span style="color: #16a34a;">\</span>』ですが、あなたは『<span style="color: #dc2626;">\</span>』とマークしました。</li>
+            \).join('');
+            
+            wrongAnswersHtml = \
+                <div class="feedback-section">
+                    <h3>❌ 誤答に関するフィードバック</h3>
+                    <ul class="feedback-list">
+                        \
+                    </ul>
+                </div>
+            \;
+        } else {
+            wrongAnswersHtml = \
+                <div class="feedback-section">
+                    <h3>🎉 全問正解です！</h3>
+                    <p>素晴らしい結果です。この調子で頑張りましょう。</p>
+                </div>
+            \;
+        }
+        
+        const imgSrc = res.visual_feedback ? \<img src="\" class="print-img">\ : '<p>画像データなし</p>';
+        
+        const win = window.open();
+        if (win) {
+            win.document.open();
+            win.document.write(\
+                <!DOCTYPE html>
+                <html lang="ja">
+                <head>
+                    <meta charset="UTF-8">
+                    <title>採点レポート - \</title>
+                    <style>
+                        body { font-family: 'Noto Sans JP', sans-serif; color: #333; margin: 0; padding: 20px; line-height: 1.6; }
+                        .report-container { max-width: 800px; margin: 0 auto; }
+                        .header { border-bottom: 2px solid #2563eb; padding-bottom: 10px; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: flex-end; }
+                        .header h1 { margin: 0; font-size: 24px; color: #1e3a8a; }
+                        .score-box { text-align: right; }
+                        .score-text { font-size: 16px; color: #64748b; margin: 0; }
+                        .score-value { font-size: 32px; font-weight: bold; color: #0f172a; margin: 0; }
+                        .feedback-section { background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 20px; margin-bottom: 30px; }
+                        .feedback-section h3 { margin-top: 0; color: #334155; border-bottom: 1px solid #cbd5e1; padding-bottom: 10px; }
+                        .feedback-list { margin: 0; padding-left: 20px; }
+                        .feedback-list li { margin-bottom: 8px; }
+                        .img-container { text-align: center; }
+                        .print-img { max-width: 100%; height: auto; max-height: 800px; border: 1px solid #ccc; }
+                        @media print {
+                            body { -webkit-print-color-adjust: exact; padding: 0; }
+                            .print-img { max-height: 1000px; page-break-inside: avoid; }
+                        }
+                    </style>
+                </head>
+                <body>
+                    <div class="report-container">
+                        <div class="header">
+                            <div>
+                                <h1>採点結果レポート</h1>
+                                <p style="margin: 5px 0 0 0; font-size: 18px;">学籍番号: <strong>\</strong></p>
+                            </div>
+                            <div class="score-box">
+                                <p class="score-text">得点</p>
+                                <p class="score-value">\ <span style="font-size: 18px;">点</span></p>
+                            </div>
+                        </div>
+                        \
+                        <div class="img-container">
+                            \
+                        </div>
+                    </div>
+                    <script>
+                        window.onload = function() {
+                            setTimeout(function() { window.print(); }, 500);
+                        };
+                    </script>
+                </body>
+                </html>
+            \);
+            win.document.close();
+        } else {
+            alert("ポップアップがブロックされました。ブラウザの設定を確認してください。");
+        }
     }
 });
