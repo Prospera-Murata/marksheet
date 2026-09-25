@@ -39,6 +39,8 @@ else:
 # 一時ファイルの保存フォルダ定義
 UPLOAD_FOLDER = 'uploads'
 RESULTS_FOLDER = 'static/results'
+HISTORY_FOLDER = 'static/history'
+os.makedirs(HISTORY_FOLDER, exist_ok=True)
 # exist_ok=True は、フォルダが既に存在していてもエラーにしない設定 (Javaの mkdirs() 相当)
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 os.makedirs(RESULTS_FOLDER, exist_ok=True)
@@ -102,13 +104,11 @@ def index():
 @app.route('/api/status', methods=['GET'])
 def get_status():
     """Returns current system status"""
-    # 現在、模範解答が1つでも登録されているかを判定 (Mapのサイズが0より大きいか)
     is_registered = len(MODEL_ANSWERS_MAP) > 0
-    # Pythonの辞書(Map)などのオブジェクトは、jsonify関数を通すことで
-    # 自動的にレスポンスヘッダ(Content-Type: application/json)を付与したJSON文字列に変換されます。
     return jsonify({
         "model_answer_registered": is_registered,
         "patterns": list(MODEL_ANSWERS_MAP.keys()),
+        "visual_urls": MODEL_METADATA.get("visual_urls", {}),
         "filename": MODEL_METADATA.get("filename", "未登録")
     })
 
@@ -125,22 +125,19 @@ def register_answer():
     if file.filename == '':
         return jsonify({"error": "No file selected"}), 400
         
-    # 同時に複数登録されても競合しないよう、ランダムなUUID (Javaの UUID.randomUUID()) を作って一時保存
     ext = os.path.splitext(file.filename)[1]
     temp_filename = f"temp_master_{uuid.uuid4()}{ext}"
     temp_path = os.path.join(UPLOAD_FOLDER, temp_filename)
     
     try:
-        file.save(temp_path) # InputStreamからファイルへの書き込みをFlaskが自動でやってくれます
+        file.save(temp_path)
         
-        # OMR採点エンジン (grade.py の process_scan_file 関数) を呼び出し
-        # 模範解答の登録時は「確実に黒いマークだけを読みたい」ため、fixed_threshold(固定しきい値) を使います。
         results, errors = process_scan_file(
             temp_path, 
             MASTER_IMG, 
             BUBBLES_FLAT, 
             LAYOUT_CONFIG, 
-            {}, # まだ模範解答はないので空のMapを比較用として渡す
+            {}, 
             threshold_mode="fixed", 
             fixed_threshold=0.40
         )
@@ -151,41 +148,40 @@ def register_answer():
             
         result = results[0]
         
-        # 読み取ったデータ (深い階層のMapから取り出す)
         decoded_data = result.get('Detected_Data', {})
         extracted_answers = decoded_data.get('answers', {})
         
         if not extracted_answers:
              return jsonify({"error": "No answers detected in the file."}), 400
         
-        # python特有の「辞書内包表記」(Dict Comprehension)。
-        # Java 8 の Stream API で filter() をかけるのと同じです。
-        # 「マークが空白(vが空リスト)ではない問題だけ」を抽出して新しい辞書を作っています。
         extracted_answers = {k: v for k, v in extracted_answers.items() if v}
         
         detected_pattern = result.get('Pattern', '?')
         if not detected_pattern or detected_pattern == '?' or detected_pattern.strip() == '':
              detected_pattern = "Default"
              
-        # ===== 画像データの「Base64エンコード」処理 =====
-        # Javaにおける byte[] to Base64 エンコードと同じです。
-        # OpenCVの画像(numpy多次元配列)をPNGフォーマットのバイト列(buffer)に変換します。
         annotated = result.get('Annotated_Image')
         img_b64 = ""
+        visual_url = ""
         if annotated is not None:
-            # 静的ファイルとして表示用に保存 (ブラウザのURLから参照させるため)
-            static_img_path = os.path.join(app.root_path, 'static', 'model_answer.png')
+            safe_pattern = "".join([c for c in detected_pattern if c.isalnum()]) or "Default"
+            filename = f"model_answer_{safe_pattern}.png"
+            static_img_path = os.path.join(app.root_path, 'static', filename)
             cv2.imwrite(static_img_path, annotated)
-            # さらにフロントエンドに直接返す用のBase64文字列にも変換
+            
+            visual_url = f"/static/{filename}"
+            
             _, buffer = cv2.imencode('.png', annotated)
-            # UTF-8の文字列に変換
             img_b64 = base64.b64encode(buffer).decode('utf-8')
              
-        # メモリ上のグローバル辞書(Map)に模範解答データを保存
         MODEL_ANSWERS_MAP[detected_pattern] = extracted_answers
         MODEL_METADATA["filename"] = file.filename
         
-        # 次回起動時にも記憶しておくため、ディスク上のJSONファイルに書き込み (永続化)
+        if "visual_urls" not in MODEL_METADATA:
+            MODEL_METADATA["visual_urls"] = {}
+        if visual_url:
+            MODEL_METADATA["visual_urls"][detected_pattern] = visual_url
+        
         with open(MODEL_ANSWERS_FILE, "w") as f:
             json.dump(MODEL_ANSWERS_MAP, f)
         with open(MODEL_METADATA_FILE, "w") as f:
@@ -197,7 +193,7 @@ def register_answer():
             "count": len(extracted_answers),
             "filename": file.filename,
             "visual_feedback": f"data:image/png;base64,{img_b64}",
-            "visual_url": "/static/model_answer.png"
+            "visual_url": visual_url
         })
         
     except Exception as e:
@@ -205,8 +201,6 @@ def register_answer():
         return jsonify({"error": f"Processing failed: {str(e)}"}), 500
         
     finally:
-        # Javaにおける finally 句と同じく、エラーの有無に関わらず実行される。
-        # 処理が終わった画像の一時ファイルを確実に削除（ゴミを残さない）
         if os.path.exists(temp_path):
             try:
                 os.remove(temp_path)
@@ -218,29 +212,69 @@ def reset_answer():
     """
     [POST] 登録されている模範解答データをすべて消去するAPI
     """
-    # global 宣言をすることで、関数内から外側（グローバルスコープ）の変数を書き換えることができます。
     global MODEL_ANSWERS_MAP, MODEL_METADATA
     
-    # 内容を空っぽのインスタンスに初期化
+    # 物理ファイル(JSON)も削除する前に関連画像を削除
+    if "visual_urls" in MODEL_METADATA:
+        for pat, url in MODEL_METADATA["visual_urls"].items():
+            filename = os.path.basename(url)
+            static_img_path = os.path.join(app.root_path, 'static', filename)
+            if os.path.exists(static_img_path):
+                try:
+                    os.remove(static_img_path)
+                except:
+                    pass
+
+    # 旧形式互換
+    old_img_path = os.path.join(app.root_path, 'static', 'model_answer.png')
+    if os.path.exists(old_img_path):
+        try: os.remove(old_img_path)
+        except: pass
+
     MODEL_ANSWERS_MAP = {}
-    MODEL_METADATA = {"filename": "未登録"}
+    MODEL_METADATA = {"filename": "未登録", "visual_urls": {}}
     
-    # 物理ファイル(JSON)も削除する
     if os.path.exists(MODEL_ANSWERS_FILE):
         os.remove(MODEL_ANSWERS_FILE)
     if os.path.exists(MODEL_METADATA_FILE):
         os.remove(MODEL_METADATA_FILE)
-        
-    static_img_path = os.path.join(app.root_path, 'static', 'model_answer.png')
-    if os.path.exists(static_img_path):
-        try:
-            os.remove(static_img_path)
-        except:
-            pass
             
     return jsonify({"message": "Model answer reset successfully."})
 
 @app.route('/api/grade', methods=['POST'])
+
+@app.route('/api/history', methods=['GET'])
+def get_history_list():
+    import glob
+    history_files = glob.glob(os.path.join(HISTORY_FOLDER, 'history_*.json'))
+    history_list = []
+    for hf in history_files:
+        try:
+            with open(hf, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+                history_list.append({
+                    "id": data.get("id"),
+                    "date": data.get("date"),
+                    "count": data.get("count")
+                })
+        except Exception as e:
+            print(f"Error reading {hf}: {e}")
+    # Sort by date descending
+    history_list.sort(key=lambda x: x["date"], reverse=True)
+    return jsonify({"history": history_list})
+
+@app.route('/api/history/<history_id>', methods=['GET'])
+def get_history_detail(history_id):
+    history_file = os.path.join(HISTORY_FOLDER, f"history_{history_id}.json")
+    if not os.path.exists(history_file):
+        return jsonify({"error": "History not found"}), 404
+    try:
+        with open(history_file, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+            return jsonify(data)
+    except Exception as e:
+        return jsonify({"error": f"Failed to load history: {e}"}), 500
+
 def grade_files():
     """
     [POST] 生徒の回答画像を採点するAPI（複数ファイル同時対応）
@@ -290,9 +324,12 @@ def grade_files():
                         # 採点結果の赤丸/緑丸が描画済みの画像配列(Annotated_Image)をBase64変換してレスポンスに乗せる
                         annotated = res.get('Annotated_Image')
                         if annotated is not None:
-                            _, buffer = cv2.imencode('.png', annotated)
-                            img_b64 = base64.b64encode(buffer).decode('utf-8')
-                            res["visual_feedback"] = f"data:image/png;base64,{img_b64}"
+                            history_images_dir = os.path.join(HISTORY_FOLDER, batch_id)
+                            os.makedirs(history_images_dir, exist_ok=True)
+                            img_filename = f"{uuid.uuid4()}.png"
+                            img_path = os.path.join(history_images_dir, img_filename)
+                            cv2.imwrite(img_path, annotated)
+                            res["visual_feedback"] = f"/static/history/{batch_id}/{img_filename}"
                         
                         # OpenCVの巨大な多次元配列オブジェクトはJSONに直接変換(Serialize)できないため、
                         # 不要になったら Dictionary(Map) から削除(delete)しておきます。
@@ -306,6 +343,19 @@ def grade_files():
                 print(f"Error processing {file.filename}: {e}")
                 continue
         
+        
+        import datetime
+        timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        history_file = os.path.join(HISTORY_FOLDER, f"history_{timestamp}_{batch_id}.json")
+        history_data = {
+            "id": f"{timestamp}_{batch_id}",
+            "date": datetime.datetime.now().strftime("%Y/%m/%d %H:%M:%S"),
+            "count": len(results),
+            "results": results
+        }
+        with open(history_file, "w", encoding='utf-8') as f:
+            json.dump(history_data, f, ensure_ascii=False)
+            
         return jsonify({"results": results})
         
     finally:

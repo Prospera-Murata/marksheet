@@ -20,9 +20,12 @@
 <body>
     <div class="background-blob"></div>
     <div class="container">
-        <header>
-            <h1>マークシート自動採点システム</h1>
-            <p>Premium Automated Scoring Engine</p>
+        <header style="display: flex; justify-content: space-between; align-items: center;">
+            <div>
+                <h1>マークシート自動採点システム</h1>
+                <p>Premium Automated Scoring Engine</p>
+            </div>
+            <button id="show-history-btn" class="btn primary">採点履歴</button>
         </header>
 
         <main>
@@ -115,6 +118,17 @@
     </div>
 
     <script src="{{ url_for('static', filename='script.js') }}"></script>
+
+    <!-- History Modal -->
+    <div id="history-modal" class="hidden" style="position: fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.5); display: flex; justify-content: center; align-items: center; z-index: 1000;">
+        <div style="background: white; padding: 20px; border-radius: 8px; width: 600px; max-height: 80vh; overflow-y: auto;">
+            <h2>採点履歴</h2>
+            <ul id="history-list" style="list-style: none; padding: 0;"></ul>
+            <div style="text-align: right; margin-top: 20px;">
+                <button id="close-history-btn" class="btn secondary">閉じる</button>
+            </div>
+        </div>
+    </div>
 </body>
 
 </html>

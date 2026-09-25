@@ -87,8 +87,36 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (viewModelBtn) {
         viewModelBtn.addEventListener('click', () => {
-            // Adds timestamp parameter to bypass browser caching
-            window.open(`/static/model_answer.png?t=${new Date().getTime()}`, '_blank');
+            if (!window.currentModelVisualUrls || Object.keys(window.currentModelVisualUrls).length === 0) {
+                window.open(`/static/model_answer.png?t=${new Date().getTime()}`, '_blank');
+                return;
+            }
+            
+            const win = window.open();
+            if (win) {
+                win.document.open();
+                let imagesHtml = Object.entries(window.currentModelVisualUrls).map(([pat, url]) => 
+                    `<h3>パターン: ${pat}</h3><img src="${url}?t=${new Date().getTime()}" style="max-width:100%; border:1px solid #ccc; margin-bottom:20px;">`
+                ).join('');
+                
+                win.document.write(`
+                    <!DOCTYPE html>
+                    <html lang="ja">
+                    <head>
+                        <meta charset="UTF-8">
+                        <title>登録済み模範解答</title>
+                        <style>body { font-family: sans-serif; padding: 20px; }</style>
+                    </head>
+                    <body>
+                        <h2>登録済み模範解答一覧</h2>
+                        ${imagesHtml}
+                    </body>
+                    </html>
+                `);
+                win.document.close();
+            } else {
+                alert("ポップアップがブロックされました。");
+            }
         });
     }
 
@@ -153,6 +181,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 modelStatusText.textContent = "模範解答登録済み";
                 modelStatusIcon.textContent = "✅";
                 modelPatternName.textContent = `登録パターン: ${data.patterns.join(", ")}`;
+                window.currentModelVisualUrls = data.visual_urls || {};
 
                 // Show Reset/View Buttons
                 if (resetModelBtn) resetModelBtn.style.display = "inline-block";
@@ -646,4 +675,72 @@ document.addEventListener('DOMContentLoaded', () => {
             alert("ポップアップがブロックされました。ブラウザの設定を確認してください。");
         }
     }
+
+    // History Logic
+    const showHistoryBtn = document.getElementById('show-history-btn');
+    const closeHistoryBtn = document.getElementById('close-history-btn');
+    const historyModal = document.getElementById('history-modal');
+    const historyList = document.getElementById('history-list');
+
+    if (showHistoryBtn) {
+        showHistoryBtn.addEventListener('click', async () => {
+            historyModal.style.display = 'flex';
+            historyModal.classList.remove('hidden');
+            historyList.innerHTML = '<li>読み込み中...</li>';
+            
+            try {
+                const res = await fetch('/api/history');
+                const data = await res.json();
+                
+                if (data.history && data.history.length > 0) {
+                    historyList.innerHTML = data.history.map(h => `
+                        <li style="padding: 10px; border-bottom: 1px solid #ccc; display: flex; justify-content: space-between; align-items: center;">
+                            <div>
+                                <strong>${h.date}</strong><br>
+                                <span style="font-size: 12px; color: #666;">採点枚数: ${h.count}枚</span>
+                            </div>
+                            <button class="btn primary small load-history-btn" data-id="${h.id}">表示</button>
+                        </li>
+                    `).join('');
+                    
+                    document.querySelectorAll('.load-history-btn').forEach(btn => {
+                        btn.addEventListener('click', async (e) => {
+                            const id = e.target.getAttribute('data-id');
+                            await loadHistory(id);
+                        });
+                    });
+                } else {
+                    historyList.innerHTML = '<li>履歴がありません</li>';
+                }
+            } catch (err) {
+                console.error(err);
+                historyList.innerHTML = '<li>履歴の取得に失敗しました</li>';
+            }
+        });
+    }
+
+    if (closeHistoryBtn) {
+        closeHistoryBtn.addEventListener('click', () => {
+            historyModal.style.display = 'none';
+        });
+    }
+
+    async function loadHistory(id) {
+        try {
+            const res = await fetch(`/api/history/${id}`);
+            const data = await res.json();
+            if (data.results) {
+                currentResults = data.results;
+                renderResults(data.results);
+                historyModal.style.display = 'none';
+                alert(`過去の採点結果 (${data.date}) を読み込みました`);
+            } else {
+                alert('データの読み込みに失敗しました');
+            }
+        } catch (err) {
+            console.error(err);
+            alert('履歴の読み込みに失敗しました');
+        }
+    }
+
 });
