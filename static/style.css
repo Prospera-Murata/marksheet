@@ -155,6 +155,61 @@ body {
     flex-wrap: wrap;
 }
 
+.model-pattern-list {
+    list-style: none;
+    padding: 0;
+    margin: 12px 0 0 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.model-pattern-list.hidden {
+    display: none;
+}
+
+.model-pattern-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 14px;
+    background: #ffffff;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    flex-wrap: wrap;
+}
+
+.pattern-badge {
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: var(--primary);
+    background: #eff6ff;
+    border: 1px solid #bfdbfe;
+    border-radius: 6px;
+    padding: 3px 10px;
+    white-space: nowrap;
+}
+
+.pattern-file {
+    flex: 1;
+    min-width: 160px;
+    font-size: 0.9rem;
+    color: var(--text-main);
+    word-break: break-all;
+}
+
+.pattern-count {
+    font-size: 0.84rem;
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+
+.pattern-item-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
 /* Upload Area */
 .upload-area {
     border: 2px dashed var(--border-strong);
@@ -359,12 +414,27 @@ body {
 
 /* Actions bar */
 .actions {
-    margin-top: 18px;
+    margin: 0 0 14px 0;
     display: flex;
     justify-content: space-between;
     align-items: center;
     gap: 12px;
     flex-wrap: wrap;
+}
+
+.error-banner {
+    margin: 0 0 14px 0;
+    padding: 10px 14px;
+    background: var(--danger-bg);
+    border: 1px solid var(--danger-border);
+    border-radius: 8px;
+    color: var(--danger);
+    font-size: 0.88rem;
+}
+
+.status-warn {
+    color: var(--warning);
+    font-weight: 700;
 }
 
 .point-control {

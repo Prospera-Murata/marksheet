@@ -33,15 +33,14 @@
                     <div class="status-info">
                         <span id="model-status-text" class="status-title">模範解答が登録されていません</span>
                         <span id="model-pattern-name" class="sub-text">採点を行う前に登録してください</span>
-                        <div id="model-filename" class="sub-text filename-text"></div>
                     </div>
                     <div class="model-actions">
-                        <button id="register-btn" class="btn primary small">登録・更新</button>
-                        <button id="view-model-btn" class="btn secondary small" style="display: none;">確認</button>
-                        <button id="reset-model-btn" class="btn caution small" style="display: none;">削除</button>
+                        <button id="add-model-btn" class="btn primary small">登録</button>
+                        <button id="reset-model-btn" class="btn caution small" style="display: none;">全削除</button>
                     </div>
                     <input type="file" id="model-file-input" accept="image/*,.pdf" hidden>
                 </div>
+                <ul id="model-pattern-list" class="model-pattern-list hidden"></ul>
             </section>
 
             <!-- Grading Section -->
@@ -73,24 +72,7 @@
                     </div>
                 </div>
 
-                <div class="table-wrapper">
-                    <table class="results-table">
-                        <thead>
-                            <tr>
-                                <th>ファイル名</th>
-                                <th>学籍番号</th>
-                                <th>型</th>
-                                <th>得点</th>
-                                <th>正解数</th>
-                                <th>状態</th>
-                                <th>操作</th>
-                            </tr>
-                        </thead>
-                        <tbody id="results-body">
-                            <!-- Rows injected here -->
-                        </tbody>
-                    </table>
-                </div>
+                <div id="grade-errors-box" class="error-banner hidden"></div>
 
                 <div class="actions">
                     <div class="point-control">
@@ -110,6 +92,25 @@
                         <button id="batch-print-btn" class="btn primary">一括レポート印刷</button>
                         <button id="download-csv-btn" class="btn secondary">CSVダウンロード</button>
                     </div>
+                </div>
+
+                <div class="table-wrapper">
+                    <table class="results-table">
+                        <thead>
+                            <tr>
+                                <th>ファイル名</th>
+                                <th>学籍番号</th>
+                                <th>型</th>
+                                <th>得点</th>
+                                <th>正解数</th>
+                                <th>状態</th>
+                                <th>操作</th>
+                            </tr>
+                        </thead>
+                        <tbody id="results-body">
+                            <!-- Rows injected here -->
+                        </tbody>
+                    </table>
                 </div>
             </section>
         </main>

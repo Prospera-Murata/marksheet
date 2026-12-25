@@ -2,16 +2,17 @@ document.addEventListener('DOMContentLoaded', () => {
     // State
     let selectedFiles = [];
     let currentResults = [];
-    let currentModelVisualUrls = {};
+    let pendingModelMode = 'add';
+    let pendingTargetPattern = '';
 
     // Model Answer Elements
-    const registerBtn = document.getElementById('register-btn');
+    const addModelBtn = document.getElementById('add-model-btn');
     const resetModelBtn = document.getElementById('reset-model-btn');
     const modelFileInput = document.getElementById('model-file-input');
     const modelStatusText = document.getElementById('model-status-text');
     const modelPatternName = document.getElementById('model-pattern-name');
     const modelStatusIcon = document.getElementById('model-status-icon');
-    const viewModelBtn = document.getElementById('view-model-btn');
+    const modelPatternList = document.getElementById('model-pattern-list');
 
     // Grading Elements
     const dropZone = document.getElementById('drop-zone');
@@ -25,6 +26,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const downloadCsvBtn = document.getElementById('download-csv-btn');
     const pointSelect = document.getElementById('point-per-question');
     const batchPrintBtn = document.getElementById('batch-print-btn');
+    const gradeErrorsBox = document.getElementById('grade-errors-box');
 
     // History & App Control Elements
     const showHistoryBtn = document.getElementById('show-history-btn');
@@ -47,19 +49,25 @@ document.addEventListener('DOMContentLoaded', () => {
     checkModelStatus();
 
     // Model Registration Events
-    registerBtn.addEventListener('click', () => {
+    function triggerModelUpload(mode, targetPattern = '') {
+        pendingModelMode = mode;
+        pendingTargetPattern = targetPattern;
         modelFileInput.click();
-    });
+    }
 
-    // Reset Model Event
+    if (addModelBtn) {
+        addModelBtn.addEventListener('click', () => triggerModelUpload('add'));
+    }
+
+    // Reset All Model Answers Event
     if (resetModelBtn) {
         resetModelBtn.addEventListener('click', async () => {
-            if (!confirm("模範解答を削除してもよろしいですか？")) return;
+            if (!confirm("登録済みの模範解答をすべて削除してもよろしいですか？")) return;
 
             try {
                 const res = await fetch('/api/reset_answer', { method: 'POST' });
                 if (res.ok) {
-                    alert('模範解答を削除しました');
+                    alert('すべての模範解答を削除しました');
                     checkModelStatus();
                 } else {
                     alert('削除に失敗しました');
@@ -75,11 +83,19 @@ document.addEventListener('DOMContentLoaded', () => {
         if (e.target.files.length === 0) return;
 
         const file = e.target.files[0];
+        const mode = pendingModelMode;
+        const targetPattern = pendingTargetPattern;
         const formData = new FormData();
         formData.append('file', file);
+        formData.append('mode', mode);
+        if (mode === 'overwrite_pattern' && targetPattern) {
+            formData.append('target_pattern', targetPattern);
+        }
 
-        registerBtn.textContent = "登録中...";
-        registerBtn.disabled = true;
+        if (addModelBtn) {
+            addModelBtn.disabled = true;
+            addModelBtn.textContent = mode === 'overwrite_pattern' ? '上書き中...' : '登録中...';
+        }
 
         try {
             const res = await fetch('/api/register_answer', {
@@ -89,10 +105,21 @@ document.addEventListener('DOMContentLoaded', () => {
             const data = await res.json();
 
             if (res.ok) {
-                alert(`登録完了: パターン '${data.pattern}' (${data.count}問)`);
+                let msg;
+                if (mode === 'overwrite_pattern') {
+                    msg = `上書き完了: パターン '${data.pattern}' を更新しました (${data.count}問)`;
+                    if (data.detected_pattern && data.detected_pattern !== data.pattern) {
+                        msg += `\n※用紙のマーク検出: '${data.detected_pattern}'`;
+                    }
+                } else if (data.overwrote_same_pattern) {
+                    msg = `更新完了: 既存のパターン '${data.pattern}' を更新しました (${data.count}問)`;
+                } else {
+                    msg = `登録完了: パターン '${data.pattern}' (${data.count}問 / 計${data.total_patterns}パターン)`;
+                }
+                alert(msg);
                 checkModelStatus();
                 if (data.visual_feedback) {
-                    openImageInNewTab("模範解答 登録結果プレビュー", data.visual_feedback);
+                    openImageInNewTab(`模範解答プレビュー（パターン ${data.pattern}）`, data.visual_feedback);
                 }
             } else {
                 alert(`エラー: ${data.error}`);
@@ -101,48 +128,14 @@ document.addEventListener('DOMContentLoaded', () => {
             console.error(err);
             alert("登録中にエラーが発生しました");
         } finally {
-            registerBtn.textContent = "登録・更新";
-            registerBtn.disabled = false;
+            if (addModelBtn) {
+                addModelBtn.textContent = '登録';
+                addModelBtn.disabled = false;
+            }
+            pendingTargetPattern = '';
             modelFileInput.value = '';
         }
     });
-
-    if (viewModelBtn) {
-        viewModelBtn.addEventListener('click', () => {
-            const entries = Object.entries(currentModelVisualUrls || {});
-            if (entries.length === 0) {
-                window.open(`/static/model_answer.png?t=${Date.now()}`, '_blank');
-                return;
-            }
-
-            const win = window.open();
-            if (win) {
-                const ts = Date.now();
-                const imagesHtml = entries.map(([pat, url]) =>
-                    `<h3>パターン: ${escapeHtml(pat)}</h3><img src="${escapeHtml(url)}?t=${ts}" style="max-width:100%; border:1px solid #ccc; margin-bottom:20px;">`
-                ).join('');
-
-                win.document.open();
-                win.document.write(`
-                    <!DOCTYPE html>
-                    <html lang="ja">
-                    <head>
-                        <meta charset="UTF-8">
-                        <title>登録済み模範解答</title>
-                        <style>body { font-family: sans-serif; padding: 20px; }</style>
-                    </head>
-                    <body>
-                        <h2>登録済み模範解答一覧</h2>
-                        ${imagesHtml}
-                    </body>
-                    </html>
-                `);
-                win.document.close();
-            } else {
-                alert("ポップアップがブロックされました。ブラウザの設定を確認してください。");
-            }
-        });
-    }
 
     // New Window Image Viewer
     function openImageInNewTab(title, imgSrc) {
@@ -190,32 +183,80 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
             const res = await fetch('/api/status');
             const data = await res.json();
-
-            const filenameEl = document.getElementById('model-filename');
-            if (filenameEl) {
-                if (data.filename && data.filename !== "未登録") {
-                    filenameEl.textContent = `選択中の正解データ: ${data.filename}`;
-                } else {
-                    filenameEl.textContent = "";
-                }
-            }
+            const patternsInfo = Array.isArray(data.patterns_info) ? data.patterns_info : [];
+            const patternCount = patternsInfo.length || (data.patterns ? data.patterns.length : 0);
 
             if (data.model_answer_registered) {
-                modelStatusText.textContent = "模範解答登録済み";
+                modelStatusText.textContent = `模範解答登録済み（${patternCount}パターン）`;
                 modelStatusIcon.textContent = "✅";
-                modelPatternName.textContent = `登録パターン: ${data.patterns.join(", ")}`;
-                currentModelVisualUrls = data.visual_urls || {};
+                modelPatternName.textContent = "別のパターンを登録する場合は「登録」、各パターンの差し替えは一覧の「上書き」を使います";
 
-                if (resetModelBtn) resetModelBtn.style.display = "inline-block";
-                if (viewModelBtn) viewModelBtn.style.display = "inline-block";
+                if (resetModelBtn) resetModelBtn.style.display = "inline-flex";
+
+                if (modelPatternList) {
+                    modelPatternList.classList.remove('hidden');
+                    modelPatternList.innerHTML = patternsInfo.map(info => `
+                        <li class="model-pattern-item">
+                            <span class="pattern-badge">パターン ${escapeHtml(info.pattern)}</span>
+                            <span class="pattern-file">${escapeHtml(info.filename || '-')}</span>
+                            <span class="pattern-count">${escapeHtml(info.count)}問</span>
+                            <div class="pattern-item-actions">
+                                ${info.visual_url
+                                    ? `<button class="btn secondary small view-pattern-btn" data-pattern="${escapeHtml(info.pattern)}" data-url="${escapeHtml(info.visual_url)}">確認</button>`
+                                    : ''}
+                                <button class="btn secondary small overwrite-pattern-btn" data-pattern="${escapeHtml(info.pattern)}">上書き</button>
+                                <button class="btn caution small delete-pattern-btn" data-pattern="${escapeHtml(info.pattern)}">削除</button>
+                            </div>
+                        </li>
+                    `).join('');
+
+                    modelPatternList.querySelectorAll('.view-pattern-btn').forEach(btn => {
+                        btn.addEventListener('click', (e) => {
+                            const pat = e.currentTarget.getAttribute('data-pattern');
+                            const url = e.currentTarget.getAttribute('data-url');
+                            openImageInNewTab(`模範解答（パターン ${pat}）`, `${url}?t=${Date.now()}`);
+                        });
+                    });
+
+                    modelPatternList.querySelectorAll('.overwrite-pattern-btn').forEach(btn => {
+                        btn.addEventListener('click', (e) => {
+                            const pat = e.currentTarget.getAttribute('data-pattern');
+                            triggerModelUpload('overwrite_pattern', pat);
+                        });
+                    });
+
+                    modelPatternList.querySelectorAll('.delete-pattern-btn').forEach(btn => {
+                        btn.addEventListener('click', async (e) => {
+                            const pat = e.currentTarget.getAttribute('data-pattern');
+                            if (!confirm(`パターン '${pat}' の模範解答を削除しますか？`)) return;
+                            try {
+                                const delRes = await fetch('/api/reset_answer', {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({ pattern: pat })
+                                });
+                                if (delRes.ok) {
+                                    checkModelStatus();
+                                } else {
+                                    alert('削除に失敗しました');
+                                }
+                            } catch (err) {
+                                console.error(err);
+                                alert('エラーが発生しました');
+                            }
+                        });
+                    });
+                }
             } else {
                 modelStatusText.textContent = "模範解答が登録されていません";
                 modelStatusIcon.textContent = "⚠️";
-                modelPatternName.textContent = "採点を行う前に登録してください";
-                currentModelVisualUrls = {};
+                modelPatternName.textContent = "採点を行う前に「登録」から模範解答を登録してください";
 
                 if (resetModelBtn) resetModelBtn.style.display = "none";
-                if (viewModelBtn) viewModelBtn.style.display = "none";
+                if (modelPatternList) {
+                    modelPatternList.classList.add('hidden');
+                    modelPatternList.innerHTML = '';
+                }
             }
         } catch (err) {
             console.error("Status check failed", err);
@@ -251,6 +292,10 @@ document.addEventListener('DOMContentLoaded', () => {
         currentResults = [];
         resultsArea.classList.add('hidden');
         resultsBody.innerHTML = '';
+        if (gradeErrorsBox) {
+            gradeErrorsBox.classList.add('hidden');
+            gradeErrorsBox.textContent = '';
+        }
         dropZone.querySelector('h2').textContent = 'ここにファイルをドロップ';
         gradeBtn.disabled = true;
         fileInput.value = '';
@@ -292,8 +337,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
             if (data.results) {
                 currentResults = data.results;
-                renderResults(data.results);
-                setTimeout(() => alert(`採点が完了しました！\n処理枚数: ${data.results.length}枚`), 100);
+                const errs = Array.isArray(data.errors) ? data.errors : [];
+                renderResults(data.results, errs);
+                let doneMsg = `採点が完了しました！\n処理枚数: ${data.results.length}枚`;
+                if (errs.length > 0) {
+                    doneMsg += `\n※読み取り失敗・スキップ: ${errs.length}件（画面上部の警告をご確認ください）`;
+                }
+                setTimeout(() => alert(doneMsg), 100);
             } else {
                 alert('結果が返ってきませんでした');
             }
@@ -306,21 +356,42 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
+    function csvCell(val) {
+        const s = String(val ?? '');
+        if (s.includes(',') || s.includes('"') || s.includes('\n')) {
+            return `"${s.replace(/"/g, '""')}"`;
+        }
+        return s;
+    }
+
+    function getStatusInfo(res, studentId) {
+        const reasons = [];
+        if (studentId === '-' || studentId.includes('?')) reasons.push('学籍番号');
+        if (!res.Pattern || res.Pattern === 'Default' || res.Pattern === '?') reasons.push('型');
+        if (reasons.length > 0) {
+            return { ok: false, text: `⚠ 要確認（${reasons.join('・')}）` };
+        }
+        return { ok: true, text: '✅ 完了' };
+    }
+
     downloadCsvBtn.addEventListener('click', () => {
         if (currentResults.length === 0) return;
 
-        const header = ["Filename", "StudentID", "Pattern", "Score", "Correct", "Total"];
+        const pointMode = pointSelect ? pointSelect.value : 'pct';
+        const header = ["ファイル名", "学籍番号", "型", "得点(%)", "素点", "正解数", "問題数", "状態"];
         const rows = currentResults.map(r => {
             const sid = r.Detected_Data && r.Detected_Data.student_id && r.Detected_Data.student_id !== '??????'
                 ? r.Detected_Data.student_id
                 : '-';
-            return [r.Filename, sid, r.Pattern, r.Score, r.Correct_Count, r.Total_Questions];
+            const ptScore = pointMode === 'pct' ? '' : r.Correct_Count * parseInt(pointMode, 10);
+            const status = getStatusInfo(r, sid).text;
+            return [r.Filename, sid, r.Pattern || '-', r.Score.toFixed(1), ptScore, r.Correct_Count, r.Total_Questions, status];
         });
 
-        const csvContent = [
-            header.join(","),
-            ...rows.map(row => row.join(","))
-        ].join("\n");
+        const csvContent = '\uFEFF' + [
+            header.map(csvCell).join(","),
+            ...rows.map(row => row.map(csvCell).join(","))
+        ].join("\r\n");
 
         const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
         const url = URL.createObjectURL(blob);
@@ -474,10 +545,20 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    function renderResults(results) {
+    function renderResults(results, errors = []) {
         resultsArea.classList.remove('hidden');
         resultsBody.innerHTML = '';
         countDisplay.textContent = results.length;
+
+        if (gradeErrorsBox) {
+            if (errors && errors.length > 0) {
+                gradeErrorsBox.classList.remove('hidden');
+                gradeErrorsBox.innerHTML = `<strong>⚠ 読み取り失敗・スキップ: ${errors.length}件</strong><br>${errors.map(escapeHtml).join('<br>')}`;
+            } else {
+                gradeErrorsBox.classList.add('hidden');
+                gradeErrorsBox.innerHTML = '';
+            }
+        }
 
         const pointMode = pointSelect ? pointSelect.value : 'pct';
         let totalScoreSum = 0;
@@ -499,6 +580,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const studentId = res.Detected_Data && res.Detected_Data.student_id && res.Detected_Data.student_id !== '??????'
                 ? res.Detected_Data.student_id
                 : '-';
+            const statusInfo = getStatusInfo(res, studentId);
             const hasWrongAnswers = res.Wrong_Answers && res.Wrong_Answers.length > 0;
             const wrongBtnHtml = hasWrongAnswers
                 ? `<button class="btn secondary small toggle-wrong-btn" style="margin-left:4px;">誤答リスト</button>`
@@ -510,7 +592,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 <td>${escapeHtml(res.Pattern || '-')}</td>
                 <td class="${scoreClass}"><strong>${scoreInfo.display}${scoreInfo.unit}</strong></td>
                 <td>${escapeHtml(res.Correct_Count)} / ${escapeHtml(res.Total_Questions)}</td>
-                <td>✅ 完了</td>
+                <td class="${statusInfo.ok ? '' : 'status-warn'}">${escapeHtml(statusInfo.text)}</td>
                 <td>
                     <button class="btn secondary small view-details-btn">画像確認</button>
                     ${wrongBtnHtml}

@@ -17,7 +17,7 @@ from threading import Timer # マルチスレッド処理用のタイマー機�
 from grade import process_scan_file
 from analyze_master import pdf_to_image
 
-APP_VERSION = "0.2.4"
+APP_VERSION = "0.2.7"
 
 # =========================================================
 # Webアプリケーションの初期化
@@ -72,7 +72,7 @@ LAYOUT_FLAT_PATH = os.path.join(BASE_DIR, "master_layout.json")
 LAYOUT_CONFIG_PATH = os.path.join(BASE_DIR, "layout_config.json")
 MODEL_ANSWERS_FILE = os.path.join(BASE_DIR, "model_answers.json")
 MODEL_METADATA_FILE = os.path.join(BASE_DIR, "model_metadata.json")
-MODEL_METADATA = {"filename": "未登録", "visual_urls": {}}
+MODEL_METADATA = {"filename": "未登録", "visual_urls": {}, "patterns": {}}
 
 print("Loading assets...")
 
@@ -120,6 +120,95 @@ def serve_history_image(batch_id, filename):
     safe_file = os.path.basename(filename)
     return send_from_directory(os.path.join(HISTORY_FOLDER, safe_batch), safe_file)
 
+def clear_model_assets():
+    """登録済みの模範解答データと画像ファイルをすべて削除する"""
+    global MODEL_ANSWERS_MAP, MODEL_METADATA
+
+    urls_to_remove = set()
+    if isinstance(MODEL_METADATA.get("visual_urls"), dict):
+        urls_to_remove.update(MODEL_METADATA["visual_urls"].values())
+    if isinstance(MODEL_METADATA.get("patterns"), dict):
+        for info in MODEL_METADATA["patterns"].values():
+            if isinstance(info, dict) and info.get("visual_url"):
+                urls_to_remove.add(info["visual_url"])
+
+    for url in urls_to_remove:
+        filename = os.path.basename(url)
+        for folder in (MODEL_IMAGES_FOLDER, os.path.join(app.root_path, 'static'), os.path.join(BASE_DIR, 'static')):
+            img_path = os.path.join(folder, filename)
+            if os.path.exists(img_path):
+                try:
+                    os.remove(img_path)
+                except Exception:
+                    pass
+
+    for folder in (os.path.join(app.root_path, 'static'), os.path.join(BASE_DIR, 'static')):
+        old_img_path = os.path.join(folder, 'model_answer.png')
+        if os.path.exists(old_img_path):
+            try:
+                os.remove(old_img_path)
+            except Exception:
+                pass
+
+    MODEL_ANSWERS_MAP = {}
+    MODEL_METADATA = {"filename": "未登録", "visual_urls": {}, "patterns": {}}
+
+def delete_pattern_asset(pattern):
+    """指定パターンの模範解答データと画像ファイルを削除する"""
+    if pattern not in MODEL_ANSWERS_MAP:
+        return False
+
+    info = {}
+    if isinstance(MODEL_METADATA.get("patterns"), dict):
+        info = MODEL_METADATA["patterns"].pop(pattern, {}) or {}
+    url = info.get("visual_url")
+    if isinstance(MODEL_METADATA.get("visual_urls"), dict):
+        url = MODEL_METADATA["visual_urls"].pop(pattern, None) or url
+
+    if url:
+        filename = os.path.basename(url)
+        for folder in (MODEL_IMAGES_FOLDER, os.path.join(app.root_path, 'static'), os.path.join(BASE_DIR, 'static')):
+            img_path = os.path.join(folder, filename)
+            if os.path.exists(img_path):
+                try:
+                    os.remove(img_path)
+                except Exception:
+                    pass
+
+    MODEL_ANSWERS_MAP.pop(pattern, None)
+    return True
+
+def save_model_state():
+    """模範解答データとメタデータをJSONに保存する"""
+    if not MODEL_ANSWERS_MAP:
+        MODEL_METADATA["filename"] = "未登録"
+        if os.path.exists(MODEL_ANSWERS_FILE):
+            os.remove(MODEL_ANSWERS_FILE)
+        if os.path.exists(MODEL_METADATA_FILE):
+            os.remove(MODEL_METADATA_FILE)
+        return
+
+    with open(MODEL_ANSWERS_FILE, "w", encoding="utf-8") as f:
+        json.dump(MODEL_ANSWERS_MAP, f, ensure_ascii=False)
+    with open(MODEL_METADATA_FILE, "w", encoding="utf-8") as f:
+        json.dump(MODEL_METADATA, f, ensure_ascii=False)
+
+def build_patterns_info():
+    """後方互換を保ちつつパターン別情報を返す"""
+    stored = MODEL_METADATA.get("patterns", {}) if isinstance(MODEL_METADATA.get("patterns"), dict) else {}
+    visual_urls = MODEL_METADATA.get("visual_urls", {}) if isinstance(MODEL_METADATA.get("visual_urls"), dict) else {}
+    fallback_filename = MODEL_METADATA.get("filename", "未登録")
+    info_list = []
+    for pat, answers in MODEL_ANSWERS_MAP.items():
+        meta = stored.get(pat, {}) if isinstance(stored.get(pat), dict) else {}
+        info_list.append({
+            "pattern": pat,
+            "filename": meta.get("filename") or fallback_filename,
+            "count": meta.get("count", len(answers) if isinstance(answers, dict) else 0),
+            "visual_url": meta.get("visual_url") or visual_urls.get(pat, "")
+        })
+    return info_list
+
 @app.route('/api/status', methods=['GET'])
 def get_status():
     """Returns current system status"""
@@ -128,6 +217,7 @@ def get_status():
         "version": APP_VERSION,
         "model_answer_registered": is_registered,
         "patterns": list(MODEL_ANSWERS_MAP.keys()),
+        "patterns_info": build_patterns_info(),
         "visual_urls": MODEL_METADATA.get("visual_urls", {}),
         "filename": MODEL_METADATA.get("filename", "未登録")
     })
@@ -152,6 +242,13 @@ def register_answer():
 
     if MASTER_IMG is None:
         return jsonify({"error": "Master.pdf が見つかりません。アプリと同じフォルダに配置してください。"}), 500
+
+    mode = request.form.get('mode', 'add')
+    target_pattern = request.form.get('target_pattern', '').strip()
+    if mode not in ('add', 'replace', 'overwrite_pattern'):
+        mode = 'add'
+    if mode == 'overwrite_pattern' and not target_pattern:
+        return jsonify({"error": "上書き対象のパターンが指定されていません"}), 400
 
     ext = os.path.splitext(file.filename)[1]
     temp_filename = f"temp_master_{uuid.uuid4()}{ext}"
@@ -188,11 +285,25 @@ def register_answer():
         if not detected_pattern or detected_pattern == '?' or detected_pattern.strip() == '':
             detected_pattern = "Default"
 
+        # モード別の登録先パターン決定
+        replaced_existing = False
+        overwrote_same_pattern = False
+        save_pattern = detected_pattern
+
+        if mode == 'overwrite_pattern':
+            save_pattern = target_pattern
+            overwrote_same_pattern = target_pattern in MODEL_ANSWERS_MAP
+        elif mode == 'replace':
+            replaced_existing = len(MODEL_ANSWERS_MAP) > 0
+            clear_model_assets()
+        else:
+            overwrote_same_pattern = detected_pattern in MODEL_ANSWERS_MAP
+
         annotated = result.get('Annotated_Image')
         img_b64 = ""
         visual_url = ""
         if annotated is not None:
-            safe_pattern = "".join([c for c in detected_pattern if c.isalnum()]) or "Default"
+            safe_pattern = "".join([c for c in save_pattern if c.isalnum()]) or "Default"
             filename = f"model_answer_{safe_pattern}.png"
             model_img_path = os.path.join(MODEL_IMAGES_FOLDER, filename)
             save_image_unicode(model_img_path, annotated)
@@ -203,24 +314,34 @@ def register_answer():
             if ok:
                 img_b64 = base64.b64encode(buffer).decode('utf-8')
 
-        MODEL_ANSWERS_MAP[detected_pattern] = extracted_answers
-        MODEL_METADATA["filename"] = os.path.basename(file.filename)
+        safe_filename = os.path.basename(file.filename)
+        MODEL_ANSWERS_MAP[save_pattern] = extracted_answers
+        MODEL_METADATA["filename"] = safe_filename
 
-        if "visual_urls" not in MODEL_METADATA:
+        if not isinstance(MODEL_METADATA.get("visual_urls"), dict):
             MODEL_METADATA["visual_urls"] = {}
+        if not isinstance(MODEL_METADATA.get("patterns"), dict):
+            MODEL_METADATA["patterns"] = {}
         if visual_url:
-            MODEL_METADATA["visual_urls"][detected_pattern] = visual_url
+            MODEL_METADATA["visual_urls"][save_pattern] = visual_url
+        MODEL_METADATA["patterns"][save_pattern] = {
+            "filename": safe_filename,
+            "count": len(extracted_answers),
+            "visual_url": visual_url
+        }
 
-        with open(MODEL_ANSWERS_FILE, "w", encoding="utf-8") as f:
-            json.dump(MODEL_ANSWERS_MAP, f, ensure_ascii=False)
-        with open(MODEL_METADATA_FILE, "w", encoding="utf-8") as f:
-            json.dump(MODEL_METADATA, f, ensure_ascii=False)
+        save_model_state()
 
         return jsonify({
             "message": "Model answer registered successfully.",
-            "pattern": detected_pattern,
+            "mode": mode,
+            "replaced_existing": replaced_existing,
+            "overwrote_same_pattern": overwrote_same_pattern,
+            "pattern": save_pattern,
+            "detected_pattern": detected_pattern,
             "count": len(extracted_answers),
-            "filename": os.path.basename(file.filename),
+            "total_patterns": len(MODEL_ANSWERS_MAP),
+            "filename": safe_filename,
             "visual_feedback": f"data:image/png;base64,{img_b64}" if img_b64 else "",
             "visual_url": visual_url
         })
@@ -239,37 +360,25 @@ def register_answer():
 @app.route('/api/reset_answer', methods=['POST'])
 def reset_answer():
     """
-    [POST] 登録されている模範解答データをすべて消去するAPI
+    [POST] 登録されている模範解答データを消去するAPI
+    pattern を指定した場合はそのパターンのみ削除、未指定なら全削除する。
     """
-    global MODEL_ANSWERS_MAP, MODEL_METADATA
+    target_pattern = None
+    if request.is_json:
+        body = request.get_json(silent=True) or {}
+        target_pattern = body.get("pattern")
+    if not target_pattern:
+        target_pattern = request.form.get("pattern")
 
-    if "visual_urls" in MODEL_METADATA:
-        for pat, url in MODEL_METADATA["visual_urls"].items():
-            filename = os.path.basename(url)
-            for folder in (MODEL_IMAGES_FOLDER, os.path.join(app.root_path, 'static'), os.path.join(BASE_DIR, 'static')):
-                img_path = os.path.join(folder, filename)
-                if os.path.exists(img_path):
-                    try:
-                        os.remove(img_path)
-                    except Exception:
-                        pass
+    if target_pattern:
+        deleted = delete_pattern_asset(target_pattern)
+        if not deleted:
+            return jsonify({"error": f"Pattern '{target_pattern}' not found."}), 404
+        save_model_state()
+        return jsonify({"message": f"Pattern '{target_pattern}' deleted successfully."})
 
-    for folder in (os.path.join(app.root_path, 'static'), os.path.join(BASE_DIR, 'static')):
-        old_img_path = os.path.join(folder, 'model_answer.png')
-        if os.path.exists(old_img_path):
-            try:
-                os.remove(old_img_path)
-            except Exception:
-                pass
-
-    MODEL_ANSWERS_MAP = {}
-    MODEL_METADATA = {"filename": "未登録", "visual_urls": {}}
-
-    if os.path.exists(MODEL_ANSWERS_FILE):
-        os.remove(MODEL_ANSWERS_FILE)
-    if os.path.exists(MODEL_METADATA_FILE):
-        os.remove(MODEL_METADATA_FILE)
-
+    clear_model_assets()
+    save_model_state()
     return jsonify({"message": "Model answer reset successfully."})
 
 @app.route('/api/history', methods=['GET'])
@@ -319,6 +428,7 @@ def grade_files():
 
     files = request.files.getlist('files')
     results = []
+    errors = []
 
     batch_id = str(uuid.uuid4())
     batch_dir = os.path.join(UPLOAD_FOLDER, batch_id)
@@ -346,6 +456,7 @@ def grade_files():
                 if batch_errors:
                     for err in batch_errors:
                         print(f"Grade Error for {safe_name}: {err}")
+                        errors.append(f"{safe_name}: {err}")
 
                 if batch_results:
                     for res in batch_results:
@@ -366,6 +477,7 @@ def grade_files():
                         results.append(res)
             except Exception as e:
                 print(f"Error processing {safe_name}: {e}")
+                errors.append(f"{safe_name}: {e}")
                 continue
 
         if results:
@@ -381,7 +493,7 @@ def grade_files():
             with open(history_file, "w", encoding='utf-8') as f:
                 json.dump(history_data, f, ensure_ascii=False)
 
-        return jsonify({"results": results})
+        return jsonify({"results": results, "errors": errors})
 
     finally:
         if os.path.exists(batch_dir):
