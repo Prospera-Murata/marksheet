@@ -11,7 +11,7 @@ master_pdf = os.path.join(base_dir, "Master.pdf")
 
 # Target zip file on Desktop
 desktop_dir = r"C:\Users\PC110\Desktop"
-zip_name = "マークシート採点アプリ_v0.2.2.zip"
+zip_name = "マークシート採点アプリ_v0.2.4.zip"
 zip_path = os.path.join(desktop_dir, zip_name)
 
 # Create a temporary staging directory

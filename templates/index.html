@@ -4,70 +4,64 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>マークシート自動採点システム</title>
-    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-    <!-- Google Fonts for Premium Feel -->
+    <title>マークシート自動採点システム v{{ version }}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ version }}">
     <link
-        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800;900&family=Noto+Sans+JP:wght@400;700&display=swap"
+        href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap"
         rel="stylesheet">
-    <style>
-        body {
-            font-family: 'Inter', 'Noto Sans JP', sans-serif;
-        }
-    </style>
 </head>
 
 <body>
-    <div class="background-blob"></div>
     <div class="container">
-        <header style="display: flex; justify-content: space-between; align-items: center;">
-            <div>
+        <header class="app-header">
+            <div class="header-title-group">
                 <h1>マークシート自動採点システム</h1>
-                <p>Premium Automated Scoring Engine</p>
+                <span class="version-badge">v{{ version }}</span>
             </div>
-            <button id="show-history-btn" class="btn primary">採点履歴</button>
+            <div class="header-actions">
+                <button id="show-history-btn" class="btn secondary small">採点履歴</button>
+                <button id="shutdown-btn" class="btn ghost small">アプリ終了</button>
+            </div>
         </header>
 
         <main>
             <!-- Model Answer Section -->
-            <div class="model-answer-section">
+            <section class="panel">
                 <h2>1. 模範解答の登録</h2>
                 <div class="status-card" id="model-status-card">
                     <div class="status-icon" id="model-status-icon">⚠️</div>
                     <div class="status-info">
-                        <span id="model-status-text">模範解答が登録されていません</span>
-                        <span id="model-pattern-name" class="sub-text"></span>
-                        <div id="model-filename" class="sub-text" style="color: #4CAF50; margin-top: 4px;"></div>
+                        <span id="model-status-text" class="status-title">模範解答が登録されていません</span>
+                        <span id="model-pattern-name" class="sub-text">採点を行う前に登録してください</span>
+                        <div id="model-filename" class="sub-text filename-text"></div>
                     </div>
                     <div class="model-actions">
-                        <button id="register-btn" class="btn secondary small">登録・更新</button>
-                        <button id="view-model-btn" class="btn primary small"
-                            style="margin-left: 8px; display: none;">確認</button>
-                        <button id="reset-model-btn" class="btn caution small"
-                            style="margin-left: 8px; display: none;">削除</button>
+                        <button id="register-btn" class="btn primary small">登録・更新</button>
+                        <button id="view-model-btn" class="btn secondary small" style="display: none;">確認</button>
+                        <button id="reset-model-btn" class="btn caution small" style="display: none;">削除</button>
                     </div>
                     <input type="file" id="model-file-input" accept="image/*,.pdf" hidden>
                 </div>
-            </div>
+            </section>
 
             <!-- Grading Section -->
-            <div class="grading-section">
+            <section class="panel">
                 <h2>2. 生徒の採点</h2>
                 <div class="upload-area" id="drop-zone">
                     <div class="icon">📂</div>
                     <h2>ここにファイルをドロップ</h2>
-                    <p>またはクリックして選択 (画像・PDF)</p>
+                    <p>またはクリックして選択（画像・PDF／複数選択可）</p>
                     <input type="file" id="file-input" multiple accept="image/*,.pdf" hidden>
                 </div>
-            </div>
 
-            <div class="controls">
-                <button id="grade-btn" class="btn primary" disabled>採点開始</button>
-                <button id="reset-btn" class="btn secondary">リセット</button>
-            </div>
+                <div class="controls">
+                    <button id="grade-btn" class="btn primary" disabled>採点開始</button>
+                    <button id="reset-btn" class="btn secondary">リセット</button>
+                </div>
+            </section>
 
-            <div id="results-area" class="results-container hidden">
-                <h3>採点結果</h3>
+            <section id="results-area" class="results-container hidden">
+                <h2>3. 採点結果</h2>
                 <div class="summary-card">
                     <div class="stat">
                         <span class="label">処理枚数</span>
@@ -79,27 +73,29 @@
                     </div>
                 </div>
 
-                <table class="results-table">
-                    <thead>
-                        <tr>
-                            <th>ファイル名</th>
-                            <th>学籍番号</th>
-                            <th>型</th>
-                            <th>得点</th>
-                            <th>正解数</th>
-                            <th>状態</th>
-                            <th>詳細</th>
-                        </tr>
-                    </thead>
-                    <tbody id="results-body">
-                        <!-- Rows injected here -->
-                    </tbody>
-                </table>
+                <div class="table-wrapper">
+                    <table class="results-table">
+                        <thead>
+                            <tr>
+                                <th>ファイル名</th>
+                                <th>学籍番号</th>
+                                <th>型</th>
+                                <th>得点</th>
+                                <th>正解数</th>
+                                <th>状態</th>
+                                <th>操作</th>
+                            </tr>
+                        </thead>
+                        <tbody id="results-body">
+                            <!-- Rows injected here -->
+                        </tbody>
+                    </table>
+                </div>
 
-                <div class="actions" style="text-align: right; margin-top: 20px; display: flex; justify-content: flex-end; align-items: center; gap: 10px;">
-                    <div style="margin-right: auto; display: flex; align-items: center; gap: 8px;">
-                        <label for="point-per-question" style="font-weight: bold; color: #a0aec0;">1問あたりの配点:</label>
-                        <select id="point-per-question" style="padding: 6px; border-radius: 4px; background: #1a1a2e; color: #e2e8f0; border: 1px solid #4a5568;">
+                <div class="actions">
+                    <div class="point-control">
+                        <label for="point-per-question">1問あたりの配点:</label>
+                        <select id="point-per-question" class="select-input">
                             <option value="pct">100点満点換算 (%)</option>
                             <option value="1">1点</option>
                             <option value="2">2点</option>
@@ -110,25 +106,28 @@
                             <option value="20">20点</option>
                         </select>
                     </div>
-                    <button id="batch-print-btn" class="btn primary">一括レポート印刷</button>
-                    <button id="download-csv-btn" class="btn secondary">CSVダウンロード</button>
+                    <div class="action-buttons">
+                        <button id="batch-print-btn" class="btn primary">一括レポート印刷</button>
+                        <button id="download-csv-btn" class="btn secondary">CSVダウンロード</button>
+                    </div>
                 </div>
-            </div>
+            </section>
         </main>
     </div>
 
-    <script src="{{ url_for('static', filename='script.js') }}"></script>
-
     <!-- History Modal -->
-    <div id="history-modal" class="hidden" style="position: fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.5); display: flex; justify-content: center; align-items: center; z-index: 1000;">
-        <div style="background: white; padding: 20px; border-radius: 8px; width: 600px; max-height: 80vh; overflow-y: auto;">
-            <h2>採点履歴</h2>
-            <ul id="history-list" style="list-style: none; padding: 0;"></ul>
-            <div style="text-align: right; margin-top: 20px;">
-                <button id="close-history-btn" class="btn secondary">閉じる</button>
+    <div id="history-modal" class="modal hidden">
+        <div class="modal-content history-modal-content">
+            <span id="close-history-x" class="close-btn">&times;</span>
+            <h2 class="modal-heading">採点履歴</h2>
+            <ul id="history-list" class="history-list"></ul>
+            <div class="modal-footer">
+                <button id="close-history-btn" class="btn secondary small">閉じる</button>
             </div>
         </div>
     </div>
+
+    <script src="{{ url_for('static', filename='script.js') }}?v={{ version }}"></script>
 </body>
 
 </html>
