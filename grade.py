@@ -114,7 +114,8 @@ def decode_structure(detected_vals, layout_config, threshold_mode="fixed", fixed
         # ==================== 学籍番号ブロックの解析 ====================
         if sType == "student_id":
             sid = ""
-            for col_indices in section["indices"]:
+            col3_map = {"0": "B", "1": "X"}
+            for col_i, col_indices in enumerate(section["indices"]):
                 candidates = []
                 for row_val, idx in enumerate(col_indices):
                     if idx in detected_vals:
@@ -130,7 +131,11 @@ def decode_structure(detected_vals, layout_config, threshold_mode="fixed", fixed
                     
                     # 合格基準（0.40 = 40%以上）を満たしていれば採用
                     if best_val >= fixed_threshold:
-                        sid += best_digit
+                        # 左から3桁目は 0->B, 1->X として扱う
+                        if col_i == 2:
+                            sid += col3_map.get(best_digit, "?")
+                        else:
+                            sid += best_digit
                     else:
                         sid += "?" # 薄すぎる場合は読み取り失敗として ? を入れる
                 else:
@@ -214,11 +219,13 @@ def draw_feedback(img, decoded, layout_config, bubbles_flat, is_master=False, mo
         
         if sType == "student_id":
             sid = decoded.get("student_id", "")
+            col3_rev = {"B": 0, "X": 1}
             if sid:
                 for col_i, col_indices in enumerate(section["indices"]):
                     if col_i < len(sid) and sid[col_i] != '?':
                         try:
-                            row_val = int(sid[col_i])
+                            ch = sid[col_i]
+                            row_val = col3_rev[ch] if (col_i == 2 and ch in col3_rev) else int(ch)
                             idx = col_indices[row_val]
                             x, y, w, h = bubbles_flat[idx]
                             center = (x + w//2, y + h//2)

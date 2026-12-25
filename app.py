@@ -17,7 +17,7 @@ from threading import Timer # マルチスレッド処理用のタイマー機�
 from grade import process_scan_file
 from analyze_master import pdf_to_image
 
-APP_VERSION = "0.2.7"
+APP_VERSION = "0.2.8"
 
 # =========================================================
 # Webアプリケーションの初期化
